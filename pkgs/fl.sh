@@ -48,8 +48,10 @@ EOF
 # reach each other's memory, which kills WebView2 and breaks copy protection.
 # While a session runs, further commands join it.
 #
-# A session ends when its command does and Wine has had $linger seconds to
-# finish; wineserver writes the registry as it stops.
+# A session ends when its command and every joined one have finished and Wine
+# has had $linger seconds to stop; wineserver writes the registry as it does.
+# Joined commands hold session.lock shared, so FL reopened right after closing
+# is not killed by the first FL's cleanup. session.closed means too late to join.
 linger=10
 
 session_pid() {
@@ -59,7 +61,7 @@ session_pid() {
 }
 
 sandbox() {
-  local uid runtime net=(--unshare-net) binds=() d pid vars env
+  local uid runtime net=(--unshare-net) binds=() d pid vars env lock status=0
   uid=$(id -u)
   env=$(type -P env)
   runtime="/run/user/$uid"
@@ -71,13 +73,21 @@ sandbox() {
     WINEDLLOVERRIDES="${FL_DLLOVERRIDES:-winemenubuilder.exe=d}" LD_PRELOAD="$XFIXUPS"
   )
   if pid=$(session_pid); then
-    nsenter --target "$pid" --user --mount --pid --net --ipc --uts --preserve-credentials \
-      --wdns="$prefix" -- "$env" -i "${vars[@]}" "$@"
-    return
+    exec {lock}>>"$root/session.lock"
+    flock -s "$lock"
+    if [[ ! -e "$root/session.closed" ]] && kill -0 "$pid" 2>/dev/null; then
+      nsenter --target "$pid" --user --mount --pid --net --ipc --uts --preserve-credentials \
+        --wdns="$prefix" -- "$env" -i "${vars[@]}" "$@" {lock}>&- || status=$?
+      exec {lock}>&-
+      return "$status"
+    fi
+    exec {lock}>&-
+    while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
   fi
 
   mkdir -p "$run" "$root/config" "$cache" "$music"
   chmod 700 "$run"
+  rm -f "$root/session.closed"
   if ((online)); then
     net=()
     binds+=(--ro-bind-try /run/systemd/resolve /run/systemd/resolve)
@@ -99,13 +109,22 @@ sandbox() {
     --bind "$root" "$root" --bind "$music" "$music" \
     "${binds[@]}" "${extra[@]}" --chdir "$prefix" \
     "$env" -i "${vars[@]}" "$BASH" -c '
-      linger=$1
-      shift
+      linger=$1 root=$2
+      shift 2
       "$@"
       status=$?
-      timeout "$linger" wineserver -w || wineserver -k
+      while :; do
+        flock "$root/session.lock" true
+        timeout "$linger" wineserver -w
+        stopped=$?
+        exec 9>>"$root/session.lock"
+        flock -n 9 && break
+        exec 9>&-
+      done
+      touch "$root/session.closed"
+      ((stopped == 0)) || wineserver -k 9>&-
       exit "$status"
-    ' fl-session "$linger" "$@" 8>"$run/session"
+    ' fl-session "$linger" "$root" "$@" 8>"$run/session"
 }
 
 wine_() { sandbox wine "$@"; }
