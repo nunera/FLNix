@@ -1,0 +1,22 @@
+// niri rules for FL Studio. Put them after any rules that set blur, shadow or
+// corner radius for all windows, so these win.
+
+// FL asks for fullscreen itself. As a tile it still believes it sits at the
+// screen's top left, so Wine tests menus that niri had to slide up at their
+// old position and the wrong item reacts.
+window-rule {
+    match app-id=r#"^fl64\.exe$"# title=r#"^(.+ - )?FL Studio( \d+)?$"#
+    open-fullscreen true
+}
+
+// FL's splash and drag labels are untitled, transparent windows: draw nothing
+// around or behind them. If your niri has no background-effect, drop that line.
+window-rule {
+    match app-id=r#"^fl64\.exe$"# title="^$"
+    draw-border-with-background false
+    geometry-corner-radius 0
+    focus-ring { off; }
+    border { off; }
+    shadow { off; }
+    background-effect { blur false; }
+}
