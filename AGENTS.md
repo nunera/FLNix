@@ -152,6 +152,7 @@ For more detail, start FL with `WINEDEBUG='fixme-all,+loaddll' fl`.
 | Pointer can't get onto a dropdown | Wine locked the pointer into FL's window | `fl` sets `GrabPointer` to `N` under `HKCU\Software\Wine\X11 Driver`. Check it with `fl wine reg query`, then restart FL. Switching to another window and back clears the lock for now |
 | Picker (F8) opens beside FL, or a dragged plugin lands at once | Missing `PlugList` rule, or the shim isn't loaded | Add the rule. `fl.log` must not say that `xfixups.so` could not be preloaded |
 | A window runs away while dragged | The shim isn't loaded, or XWayland reports no raw motion | Check `fl.log` as above. The code is `begin_drag` to `end_drag` in `xfixups.c` |
+| The pointer flickers between two shapes | FL sets two pointers on every move | The shim drops the first (`pointer_wanted` in `xfixups.c`). Count changes with XFixes cursor events; screenshots don't show it |
 | No sound, or FL lists no PipeASIO | Driver not selected | FL: Options > Audio settings > Device: PipeASIO, 48000 Hz |
 | Crackling | Buffer too small, or "Mix in buffer switch" is on | Turn that off, then raise `buffer_size` to 1024 in `~/.local/share/fl-studio/config/pipeasio/config.ini` |
 | Too much delay | Buffer too large | Try 256. Watch the ERR column for FL64 in `pw-top` while a real project plays |
@@ -179,7 +180,7 @@ Snapshots are in `~/.local/share/fl-studio/snapshots`. The newest five are kept.
 | `pkgs/wine-fl.nix` | Prebuilt wine-fl, pinned by hash, pointed at Nix libraries |
 | `pkgs/pipeasio.nix` | PipeASIO, built against nixpkgs' Wine, then copied into wine-fl |
 | `pkgs/patch-hwheel.py` | Corrects the pointer position for sideways scrolling in Wine's `win32u.so` |
-| `pkgs/xfixups.c` | `LD_PRELOAD` shim for transparency, pointer size, a pointer FL forgot to show, drags out of windows that close, and windows that run away while dragged |
+| `pkgs/xfixups.c` | `LD_PRELOAD` shim for transparency, pointer size and flicker, a pointer FL forgot to show, drags out of windows that close, and windows that run away while dragged |
 | `niri/fl-studio.kdl` | Window rules |
 
 Keep these true:

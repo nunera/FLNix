@@ -154,6 +154,10 @@ FL closes the picker as soon as a drag starts. On Wayland a drag belongs to the 
 
 Drag FL's Welcome or Settings window and it shoots off, several times further than the pointer. niri measures the pointer from where it last placed the window, and XWayland adds where the window is now, so every move counts twice until niri catches up. During such a drag the shim follows XWayland's raw pointer motion instead, which doesn't depend on any window.
 
+### The pointer flickers in FL Studio 2026
+
+FL 2026 sets the standard arrow and then its own pointer every time the mouse moves. XWayland changes the pointer once per frame, so the arrow can stay up for a whole frame. The shim notices when a pointer keeps getting replaced right away and leaves it out.
+
 ## Sandbox limits
 
 FL sees its prefix, `~/Music/FL Studio`, and your display, GPU, sound and MIDI devices. X11 programs can still watch other X11 windows, and access to PipeWire includes the microphone.

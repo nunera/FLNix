@@ -8,6 +8,8 @@
 #include <X11/extensions/XInput2.h>
 #include <X11/extensions/shape.h>
 #include <dlfcn.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <time.h>
@@ -96,12 +98,11 @@ Cursor XcursorImageLoadCursor(Display *display, const XcursorImage *image)
 
 /* FL hides the pointer while a slider or knob is dragged and jumps it to the
  * other side at the edge of the screen. When the button is released right
- * after such a jump, FL never shows it again. A pointer that stays hidden and
- * moves with no button held gets a plain arrow; Wine replaces it once FL sets a
- * pointer. FL 2026 also hides and shows it on every move, which must not count.
+ * after such a jump, FL never shows it again. A hidden pointer that moves with
+ * no button held gets a plain arrow; Wine replaces it once FL sets a pointer.
  */
 #define BUTTONS (Button1Mask | Button2Mask | Button3Mask)
-#define SHOW_DELAY_MS 100 /* since the release and since it was hidden */
+#define SHOW_DELAY_MS 100 /* FL normally shows the pointer right after release */
 
 typedef Cursor (*pixmap_cursor_fn)(Display *, Pixmap, Pixmap, XColor *, XColor *,
                                    unsigned int, unsigned int);
@@ -112,7 +113,6 @@ typedef Bool (*check_event_fn)(Display *, XEvent *, Bool (*)(Display *, XEvent *
 static _Atomic(Cursor) empty_cursor;
 static _Atomic(Display *) hidden_display; /* Wine's shared, locked connection */
 static _Atomic(Window) hidden_window;     /* None while the pointer shows */
-static _Atomic(uint32_t) hidden_at;
 static _Atomic(Time) released_at;
 
 static uint32_t now_ms(void)
@@ -142,14 +142,121 @@ static int define_cursor(Display *display, Window window, Cursor cursor)
     return next(display, window, cursor);
 }
 
+/* FL 2026 sets the standard arrow and then its own pointer on every mouse move.
+ * XWayland changes the pointer once per frame, so the arrow stays up for one and
+ * the pointer flickers. Once a pointer has been replaced at once by the one
+ * before it, hold it back the next time and drop it if that happens again.
+ */
+#define FLASH_MS 5 /* replaced within this time: it was a flash */
+#define HOLD_MS 20 /* still wanted after this time: show it */
+
+static pthread_mutex_t pointer_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t pointer_held = PTHREAD_COND_INITIALIZER;
+static struct
+{
+    Display *display;
+    Window window;
+    Cursor shown, previous;
+    Cursor flash; /* the pointer to hold back */
+    uint32_t changed_at;
+    Bool held;
+} pointer;
+
+static void change_pointer(Cursor cursor)
+{
+    pointer.previous = pointer.shown;
+    pointer.shown = cursor;
+    pointer.changed_at = now_ms();
+}
+
+/* Shows a pointer that was held back and not replaced: it was meant to stay.
+ * Wine may not look at X again until the pointer moves, so this needs a thread.
+ */
+static void *hold_timer(void *unused)
+{
+    const struct timespec wait = {0, HOLD_MS * 1000000};
+
+    (void)unused;
+    pthread_mutex_lock(&pointer_lock);
+    for (;;)
+    {
+        while (!pointer.held) pthread_cond_wait(&pointer_held, &pointer_lock);
+        pthread_mutex_unlock(&pointer_lock);
+        nanosleep(&wait, NULL);
+        pthread_mutex_lock(&pointer_lock);
+        if (!pointer.held || now_ms() - pointer.changed_at < HOLD_MS) continue;
+        pointer.held = False;
+        change_pointer(pointer.flash);
+        pointer.flash = None;
+        define_cursor(pointer.display, pointer.window, pointer.shown);
+        XFlush(pointer.display);
+    }
+    return NULL;
+}
+
+static Bool start_hold_timer(void)
+{
+    static Bool started;
+    pthread_t thread;
+    sigset_t all, old;
+
+    if (started) return True;
+    /* Wine's signal handlers only work on Wine's own threads. */
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
+    if (!pthread_create(&thread, NULL, hold_timer, NULL))
+    {
+        pthread_detach(thread);
+        started = True;
+    }
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    return started;
+}
+
+/* Whether the server should be told about a new pointer. */
+static Bool pointer_wanted(Display *display, Window window, Cursor cursor)
+{
+    if (window != pointer.window)
+    {
+        /* The old window may be gone, so forget what was held back for it. */
+        pointer.held = False;
+        pointer.display = display;
+        pointer.window = window;
+        pointer.shown = pointer.flash = None;
+        change_pointer(cursor);
+        return True;
+    }
+    if (pointer.held)
+    {
+        if (cursor == pointer.flash) return False;
+        pointer.held = False;
+        if (cursor == pointer.shown) return False;
+    }
+    else if (cursor != None && cursor == pointer.flash && cursor != pointer.shown &&
+             start_hold_timer())
+    {
+        pointer.changed_at = now_ms();
+        pointer.held = True;
+        pthread_cond_signal(&pointer_held);
+        return False;
+    }
+    if (cursor == pointer.shown) return True;
+    if (cursor == pointer.previous && now_ms() - pointer.changed_at < FLASH_MS)
+        pointer.flash = pointer.shown;
+    change_pointer(cursor);
+    return True;
+}
+
 int XDefineCursor(Display *display, Window window, Cursor cursor)
 {
-    Bool hide = cursor != None && cursor == empty_cursor;
+    int ret = True;
 
-    if (hide && hidden_window == None) hidden_at = now_ms();
     hidden_display = display;
-    hidden_window = hide ? window : None;
-    return define_cursor(display, window, cursor);
+    hidden_window = cursor != None && cursor == empty_cursor ? window : None;
+    pthread_mutex_lock(&pointer_lock);
+    if (pointer_wanted(display, window, cursor)) ret = define_cursor(display, window, cursor);
+    pthread_mutex_unlock(&pointer_lock);
+    return ret;
 }
 
 static void show_lost_cursor(const XMotionEvent *motion)
@@ -160,7 +267,6 @@ static void show_lost_cursor(const XMotionEvent *motion)
 
     if (window == None || (motion->state & BUTTONS)) return;
     if ((uint32_t)(motion->time - released_at) < SHOW_DELAY_MS) return;
-    if (now_ms() - hidden_at < SHOW_DELAY_MS) return;
     if (arrow == None) arrow = XCreateFontCursor(display, XC_left_ptr);
     define_cursor(display, window, arrow);
     XFlush(display);
