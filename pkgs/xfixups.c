@@ -152,6 +152,112 @@ static void show_lost_cursor(const XMotionEvent *motion)
     hidden_window = None;
 }
 
+/* FL closes its plugin picker as soon as a plugin is dragged out of it. A
+ * Wayland drag belongs to the window it started in, so closing that window
+ * releases the button and drops the plugin on the spot. Shrink the window to
+ * one pixel and close it for real when the button is released. Only the thread
+ * that owns the window and reads its events gets here.
+ */
+typedef int (*window_fn)(Display *, Window);
+typedef Status (*withdraw_fn)(Display *, Window, int);
+
+static __thread Window pressed_window; /* where the held button went down */
+static __thread struct
+{
+    Window window; /* None when nothing waits */
+    int screen;
+    unsigned int width, height;
+    Bool destroy;
+} closing;
+
+static void withdraw_window(Display *display, Window window, int screen)
+{
+    static withdraw_fn next;
+    if (!next) next = (withdraw_fn)dlsym(RTLD_NEXT, "XWithdrawWindow");
+    next(display, window, screen);
+}
+
+static int destroy_window(Display *display, Window window)
+{
+    static window_fn next;
+    if (!next) next = (window_fn)dlsym(RTLD_NEXT, "XDestroyWindow");
+    return next(display, window);
+}
+
+static void finish_closing(Display *display)
+{
+    Window window = closing.window;
+
+    pressed_window = None;
+    if (window == None) return;
+    closing.window = None;
+    if (closing.destroy) destroy_window(display, window);
+    else
+    {
+        withdraw_window(display, window, closing.screen);
+        XResizeWindow(display, window, closing.width, closing.height);
+    }
+    XFlush(display);
+}
+
+Status XWithdrawWindow(Display *display, Window window, int screen)
+{
+    XWindowAttributes attributes;
+
+    if (window == None || window != pressed_window ||
+        !XGetWindowAttributes(display, window, &attributes))
+    {
+        withdraw_window(display, window, screen);
+        return True;
+    }
+    closing.window = window;
+    closing.screen = screen;
+    closing.width = attributes.width;
+    closing.height = attributes.height;
+    closing.destroy = False;
+    XResizeWindow(display, window, 1, 1);
+    XFlush(display);
+    return True;
+}
+
+int XDestroyWindow(Display *display, Window window)
+{
+    if (window == None || window != closing.window) return destroy_window(display, window);
+    closing.destroy = True;
+    return True;
+}
+
+/* The window is wanted again before the button was released. */
+int XMapWindow(Display *display, Window window)
+{
+    static window_fn next;
+    if (!next) next = (window_fn)dlsym(RTLD_NEXT, "XMapWindow");
+    if (window != None && window == closing.window)
+    {
+        closing.window = None;
+        XResizeWindow(display, window, closing.width, closing.height);
+    }
+    return next(display, window);
+}
+
+static void track_button(Display *display, const XButtonEvent *button)
+{
+    static const unsigned int masks[] = {0, Button1Mask, Button2Mask, Button3Mask};
+
+    if (button->button > Button3) return; /* the wheel */
+    if (button->type == ButtonPress)
+    {
+        if (button->state & BUTTONS) return; /* a second button */
+        finish_closing(display);
+        pressed_window = button->window;
+    }
+    else
+    {
+        released_at = button->time;
+        if (!(button->state & BUTTONS & ~masks[button->button])) finish_closing(display);
+    }
+}
+
 Bool XCheckIfEvent(Display *display, XEvent *event,
                    Bool (*predicate)(Display *, XEvent *, XPointer), XPointer arg)
 {
@@ -160,7 +266,8 @@ Bool XCheckIfEvent(Display *display, XEvent *event,
 
     if (!next) next = (check_event_fn)dlsym(RTLD_NEXT, "XCheckIfEvent");
     found = next(display, event, predicate, arg);
-    if (found && event->type == ButtonRelease) released_at = event->xbutton.time;
+    if (found && (event->type == ButtonPress || event->type == ButtonRelease))
+        track_button(display, &event->xbutton);
     if (found && event->type == MotionNotify) show_lost_cursor(&event->xmotion);
     return found;
 }

@@ -9,10 +9,21 @@ window-rule {
     open-fullscreen true
 }
 
-// FL's splash and drag labels are untitled, transparent windows: draw nothing
-// around or behind them. If your niri has no background-effect, drop that line.
+// The plugin picker (F8) is a second fullscreen window. Float it over FL, or
+// niri scrolls FL away and there is nowhere to drop a plugin. It has to cover
+// the screen exactly: with a bar at the bottom, use relative-to="top-left".
 window-rule {
-    match app-id=r#"^fl64\.exe$"# title="^$"
+    match app-id=r#"^fl64\.exe$"# title="^PlugList$"
+    open-fullscreen false
+    open-floating true
+    default-floating-position x=0 y=0 relative-to="bottom-left"
+}
+
+// FL's splash and drag labels are untitled, transparent windows: draw nothing
+// around or behind them, or around the picker. If your niri has no
+// background-effect, drop that line.
+window-rule {
+    match app-id=r#"^fl64\.exe$"# title="^(PlugList)?$"
     draw-border-with-background false
     geometry-corner-radius 0
     focus-ring { off; }

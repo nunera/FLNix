@@ -268,6 +268,16 @@ install_webview() {
 EOF
 }
 
+# Wine locks the pointer into a fullscreen window, as games want. FL's menus
+# are windows of their own, so the pointer sometimes could not reach them.
+free_pointer() {
+  grep -A9 '^\[Software\\\\Wine\\\\X11 Driver\]' "$prefix/user.reg" | grep -q '^"GrabPointer"=' && return
+  reg_import <<'EOF'
+[HKEY_CURRENT_USER\Software\Wine\X11 Driver]
+"GrabPointer"="N"
+EOF
+}
+
 # Settings FL needs once per installed version; later changes made in FL win.
 seed_versions() {
   local d v key icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps"
@@ -367,6 +377,7 @@ finish_prefix() {
     printf '[pipeasio]\nbuffer_size=512\nfixed_buffer_size=1\n' >"$root/config/pipeasio/config.ini"
   fi
   install_webview
+  free_pointer
   seed_versions
 }
 
@@ -611,6 +622,7 @@ launch() {
     return
   fi
   upgrade_prefix
+  free_pointer
   seed_versions
   link_music
   mkdir -p "$root/log"

@@ -35,7 +35,7 @@ With Home Manager, in your flake:
 
 There is also `overlays.default`, if you want the packages built against your own nixpkgs.
 
-On niri, add the rules from [`niri/fl-studio.kdl`](niri/fl-studio.kdl). Menus misbehave without them.
+On niri, add the rules from [`niri/fl-studio.kdl`](niri/fl-studio.kdl). Menus and the plugin picker misbehave without them.
 
 ## Set up FL
 
@@ -141,6 +141,14 @@ Swipe sideways over the playlist and FL may switch patterns, scroll the browser,
 ### The pointer disappears after dragging a slider
 
 FL hides the pointer during a drag and moves it to the opposite edge when it reaches the end of the screen. If you let go right after that jump on an audio clip's volume slider, FL doesn't show the pointer again. The same shim brings it back when you move the mouse with no button held.
+
+### Dropdowns sometimes ignore the pointer
+
+Wine locks the pointer into a fullscreen window, which suits games. FL's menus are windows of their own, so while that lock holds the pointer can't get onto them. Closing the plugin picker sets the lock. `fl` turns it off with Wine's `GrabPointer` setting.
+
+### Dragging out of the plugin picker drops the plugin at once
+
+FL closes the picker as soon as a drag starts. On Wayland a drag belongs to the window it started in, so closing that window releases the button. The shim keeps the picker as a single pixel until you let go. niri also puts the picker next to FL, which hides the place you want to drop on. One of the window rules floats it on top.
 
 ## Sandbox limits
 

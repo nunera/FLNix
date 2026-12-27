@@ -58,7 +58,7 @@ Then find out from the user, if you can't tell from the machine:
    Without Home Manager, add `inputs.flnix.packages.x86_64-linux.default` to `environment.systemPackages`.
 
    Don't set `inputs.flnix.inputs.nixpkgs.follows` unless the user wants it. It means building against a nixpkgs nobody tested.
-3. On niri, copy both rules from `niri/fl-studio.kdl` into their niri config, after any rules that apply blur, shadow or corner radius to all windows. Run `niri validate -c FILE`. If it rejects `background-effect`, remove that line. The fullscreen rule is required.
+3. On niri, copy all the rules from `niri/fl-studio.kdl` into their niri config, after any rules that apply blur, shadow or corner radius to all windows. If their bar is at the bottom, change the picker rule to `relative-to="top-left"`. Run `niri validate -c FILE`. If it rejects `background-effect`, remove that line. The fullscreen rule and the picker rule are required.
 4. Build before you switch. Then ask the user to run or approve the switch, since it needs their password.
 5. Check: `command -v fl` prints a path.
 
@@ -150,6 +150,8 @@ For more detail, start FL with `WINEDEBUG='fixme-all,+loaddll' fl`.
 | Pink, blue or black box around FL's splash | Missing splash rule, or it comes before a general rule | Move it after the general rules |
 | Sideways scrolling moves the wrong panel | Wine without the `patch-hwheel.py` fix | Check that `.fl-wine` in the prefix names the current wine-fl, then restart FL |
 | Pointer is gone after a drag | FL hid it and didn't show it again; the shim should bring it back on the next move | Drag the same slider again. To see the hide and show calls, start FL with `WINEDEBUG=fixme-all,+cursor` and look for `NtUserShowCursor` |
+| Pointer can't get onto a dropdown | Wine locked the pointer into FL's window | `fl` sets `GrabPointer` to `N` under `HKCU\Software\Wine\X11 Driver`. Check it with `fl wine reg query`, then restart FL. Switching to another window and back clears the lock for now |
+| Picker (F8) opens beside FL, or a dragged plugin lands at once | Missing `PlugList` rule, or the shim isn't loaded | Add the rule. `fl.log` must not say that `xfixups.so` could not be preloaded |
 | No sound, or FL lists no PipeASIO | Driver not selected | FL: Options > Audio settings > Device: PipeASIO, 48000 Hz |
 | Crackling | Buffer too small, or "Mix in buffer switch" is on | Turn that off, then raise `buffer_size` to 1024 in `~/.local/share/fl-studio/config/pipeasio/config.ini` |
 | Too much delay | Buffer too large | Try 256. Watch the ERR column for FL64 in `pw-top` while a real project plays |
@@ -176,7 +178,7 @@ Snapshots are in `~/.local/share/fl-studio/snapshots`. The newest five are kept.
 | `pkgs/wine-fl.nix` | Prebuilt wine-fl, pinned by hash, pointed at Nix libraries |
 | `pkgs/pipeasio.nix` | PipeASIO, built against nixpkgs' Wine, then copied into wine-fl |
 | `pkgs/patch-hwheel.py` | Corrects the pointer position for sideways scrolling in Wine's `win32u.so` |
-| `pkgs/xfixups.c` | `LD_PRELOAD` shim for transparency, pointer size and a pointer FL forgot to show |
+| `pkgs/xfixups.c` | `LD_PRELOAD` shim for transparency, pointer size, a pointer FL forgot to show, and drags out of windows that close |
 | `niri/fl-studio.kdl` | Window rules |
 
 Keep these true:
