@@ -162,7 +162,8 @@ For more detail, start FL with `WINEDEBUG='fixme-all,+loaddll' fl`.
 
 How it fits together:
 
-- One bubblewrap sandbox holds a whole Wine session. While FL runs, other `fl` commands join that sandbox and hold `session.lock`, so the session's cleanup waits for them. Without that, FL reopened a few seconds after closing was killed about 10 seconds later. Network access is fixed when the session starts, so close FL and wait about 15 seconds before you use `--online`.
+- One bubblewrap sandbox holds a whole Wine session. While FL runs, other `fl` commands join that sandbox and hold `session.lock`, so the session's cleanup waits for them. Network access is fixed when the session starts, so close FL before you use `--online`.
+- A session outlives FL by up to 10 seconds. When FL is reopened in that time, `fl` waits up to 15 seconds for the old session to end, because upgrades and settings are only applied to a new one.
 - The prefix records the Wine store path it was upgraded with, in `.fl-wine`. When that path changes, the next start takes a snapshot and upgrades the prefix.
 - Settings such as the audio device are written once per FL version. The markers are in `~/.local/share/fl-studio/seeded`.
 

@@ -599,7 +599,7 @@ scan() {
 # ------------------------------------------------------------------- run
 
 launch() {
-  local dir song=() file log
+  local dir song=() file log pid
   need_prefix
   need_display
   dir=$(fl_dir) || die "FL is not installed. Run: fl add INSTALLER.exe"
@@ -616,6 +616,14 @@ launch() {
     song=("$(winpath "$file")")
   fi
 
+  if pid=$(session_pid) && ! pgrep -x FL64.exe --ns "$pid" --nslist pid >/dev/null; then
+    # FL was closed a moment ago. Joining what is left of its session would
+    # skip the settings and Wine upgrade below, so let it end.
+    for _ in {1..150}; do
+      session_pid >/dev/null || break
+      sleep 0.1
+    done
+  fi
   if session_pid >/dev/null; then
     # Hand the file to the running FL.
     wine_ "$(winpath "$dir/FL64.exe")" "${song[@]}"
