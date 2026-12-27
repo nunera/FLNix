@@ -150,6 +150,10 @@ Wine locks the pointer into a fullscreen window, which suits games. FL's menus a
 
 FL closes the picker as soon as a drag starts. On Wayland a drag belongs to the window it started in, so closing that window releases the button. The shim keeps the picker as a single pixel until you let go. niri also puts the picker next to FL, which hides the place you want to drop on. One of the window rules floats it on top.
 
+### Windows run away while you drag them
+
+Drag FL's Welcome or Settings window and it shoots off, several times further than the pointer. niri measures the pointer from where it last placed the window, and XWayland adds where the window is now, so every move counts twice until niri catches up. During such a drag the shim follows XWayland's raw pointer motion instead, which doesn't depend on any window.
+
 ## Sandbox limits
 
 FL sees its prefix, `~/Music/FL Studio`, and your display, GPU, sound and MIDI devices. X11 programs can still watch other X11 windows, and access to PipeWire includes the microphone.

@@ -21,6 +21,7 @@
   libx11,
   libxcursor,
   libxext,
+  libxi,
   noto-fonts-cjk-sans-static,
   pipewire,
   procps,
@@ -38,11 +39,12 @@ let
           libx11
           libxcursor
           libxext
+          libxi
         ];
       }
       ''
         mkdir -p "$out/lib"
-        $CC -shared -fPIC -O2 -Wall -Werror -o "$out/lib/xfixups.so" ${./xfixups.c} -lX11 -lXext
+        $CC -shared -fPIC -O2 -Wall -Werror -o "$out/lib/xfixups.so" ${./xfixups.c} -lX11 -lXext -lXi
       '';
 
   fl = writeShellApplication {

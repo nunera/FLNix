@@ -5,6 +5,7 @@
 #include <X11/Xcursor/Xcursor.h>
 #include <X11/Xlib.h>
 #include <X11/cursorfont.h>
+#include <X11/extensions/XInput2.h>
 #include <X11/extensions/shape.h>
 #include <dlfcn.h>
 #include <stdint.h>
@@ -240,7 +241,167 @@ int XMapWindow(Display *display, Window window)
     return next(display, window);
 }
 
-static void track_button(Display *display, const XButtonEvent *button)
+/* A window that follows the pointer runs away from it. The compositor reports
+ * the pointer relative to the window it was pressed in, and XWayland adds the
+ * window's position. After a move XWayland uses the new position at once while
+ * the compositor still measures from the old one, so the move counts twice.
+ *
+ * Raw motion does not depend on any window. Once the pressed window has moved,
+ * the pointer is where it was pressed plus the raw motion since.
+ */
+static __thread struct
+{
+    Display *raw; /* a connection of its own, for raw motion only */
+    int opcode;
+    double scale; /* raw motion is in logical pixels */
+    int source;   /* the last device seen, and whether it reports steps */
+    Bool relative;
+    Window window;
+    Bool moved;
+    int start_x, start_y; /* the window's position when pressed */
+    double x, y;          /* the pointer's position */
+} drag;
+
+static void select_raw_motion(Bool on)
+{
+    unsigned char bits[XIMaskLen(XI_RawMotion)] = {0};
+    XIEventMask mask = {XIAllMasterDevices, sizeof(bits), bits};
+
+    if (on) XISetMask(bits, XI_RawMotion);
+    XISelectEvents(drag.raw, DefaultRootWindow(drag.raw), &mask, 1);
+    XSync(drag.raw, !on);
+}
+
+static Bool open_raw_motion(Display *display)
+{
+    const char *dpi = XGetDefault(display, "Xft", "dpi");
+    int event, error, major = 2, minor = 2;
+
+    if (drag.raw) return True;
+    if (!(drag.raw = XOpenDisplay(DisplayString(display)))) return False;
+    if (!XQueryExtension(drag.raw, "XInputExtension", &drag.opcode, &event, &error) ||
+        XIQueryVersion(drag.raw, &major, &minor) != Success)
+    {
+        XCloseDisplay(drag.raw);
+        drag.raw = NULL;
+        return False;
+    }
+    drag.scale = dpi ? atof(dpi) / 96 : 1;
+    return True;
+}
+
+static double clamp(double value, int size)
+{
+    return value < 0 ? 0 : value > size - 1 ? size - 1 : value;
+}
+
+/* XWayland also has a device that reports positions instead of steps. */
+static Bool reports_steps(int source)
+{
+    XIDeviceInfo *device;
+    int count;
+
+    if (source == drag.source) return drag.relative;
+    drag.source = source;
+    drag.relative = False;
+    if (!(device = XIQueryDevice(drag.raw, source, &count))) return False;
+    for (int i = 0; count && i < device->num_classes; i++)
+    {
+        const XIValuatorClassInfo *axis = (const XIValuatorClassInfo *)device->classes[i];
+        if (axis->type == XIValuatorClass && axis->number == 0)
+            drag.relative = axis->mode == XIModeRelative;
+    }
+    XIFreeDeviceInfo(device);
+    return drag.relative;
+}
+
+static void follow_raw_motion(void)
+{
+    int screen = DefaultScreen(drag.raw);
+    XEvent event;
+
+    while (XPending(drag.raw))
+    {
+        XNextEvent(drag.raw, &event);
+        if (event.type != GenericEvent || event.xcookie.extension != drag.opcode ||
+            !XGetEventData(drag.raw, &event.xcookie))
+            continue;
+        if (event.xcookie.evtype == XI_RawMotion &&
+            reports_steps(((XIRawEvent *)event.xcookie.data)->sourceid))
+        {
+            const XIRawEvent *raw = event.xcookie.data;
+            const double *value = raw->valuators.values;
+            int bits = raw->valuators.mask_len * 8;
+
+            if (bits > 0 && XIMaskIsSet(raw->valuators.mask, 0)) drag.x += *value++ * drag.scale;
+            if (bits > 1 && XIMaskIsSet(raw->valuators.mask, 1)) drag.y += *value++ * drag.scale;
+            /* The pointer stops at the edge of the screen. */
+            drag.x = clamp(drag.x, DisplayWidth(drag.raw, screen));
+            drag.y = clamp(drag.y, DisplayHeight(drag.raw, screen));
+        }
+        XFreeEventData(drag.raw, &event.xcookie);
+    }
+}
+
+static void begin_drag(Display *display, const XButtonEvent *button)
+{
+    if (!open_raw_motion(display)) return;
+    drag.window = button->window;
+    drag.moved = False;
+    drag.start_x = button->x_root - button->x;
+    drag.start_y = button->y_root - button->y;
+    drag.x = button->x_root;
+    drag.y = button->y_root;
+    select_raw_motion(True);
+}
+
+static void drag_configure(const XConfigureEvent *configure)
+{
+    if (drag.window != None && configure->window == drag.window && !configure->send_event &&
+        (configure->x != drag.start_x || configure->y != drag.start_y))
+        drag.moved = True;
+}
+
+static void drag_motion(XMotionEvent *motion)
+{
+    if (drag.window == None || motion->window != drag.window) return;
+    follow_raw_motion();
+    if (!drag.moved) return;
+    motion->x_root = drag.x;
+    motion->y_root = drag.y;
+}
+
+static void end_drag(XButtonEvent *button)
+{
+    if (drag.window == None) return;
+    follow_raw_motion();
+    if (drag.moved && button->window == drag.window)
+    {
+        button->x_root = drag.x;
+        button->y_root = drag.y;
+    }
+    drag.window = None;
+    select_raw_motion(False);
+}
+
+Bool XQueryPointer(Display *display, Window window, Window *root, Window *child, int *root_x,
+                   int *root_y, int *x, int *y, unsigned int *mask)
+{
+    static Bool (*next)(Display *, Window, Window *, Window *, int *, int *, int *, int *,
+                        unsigned int *);
+    Bool ret;
+
+    if (!next) next = dlsym(RTLD_NEXT, "XQueryPointer");
+    ret = next(display, window, root, child, root_x, root_y, x, y, mask);
+    if (ret && drag.window != None && drag.moved && window == *root)
+    {
+        *root_x = *x = drag.x;
+        *root_y = *y = drag.y;
+    }
+    return ret;
+}
+
+static void track_button(Display *display, XButtonEvent *button)
 {
     static const unsigned int masks[] = {0, Button1Mask, Button2Mask, Button3Mask};
 
@@ -250,11 +411,14 @@ static void track_button(Display *display, const XButtonEvent *button)
         if (button->state & BUTTONS) return; /* a second button */
         finish_closing(display);
         pressed_window = button->window;
+        begin_drag(display, button);
     }
     else
     {
         released_at = button->time;
-        if (!(button->state & BUTTONS & ~masks[button->button])) finish_closing(display);
+        if (button->state & BUTTONS & ~masks[button->button]) return;
+        end_drag(button);
+        finish_closing(display);
     }
 }
 
@@ -268,6 +432,11 @@ Bool XCheckIfEvent(Display *display, XEvent *event,
     found = next(display, event, predicate, arg);
     if (found && (event->type == ButtonPress || event->type == ButtonRelease))
         track_button(display, &event->xbutton);
-    if (found && event->type == MotionNotify) show_lost_cursor(&event->xmotion);
+    if (found && event->type == ConfigureNotify) drag_configure(&event->xconfigure);
+    if (found && event->type == MotionNotify)
+    {
+        drag_motion(&event->xmotion);
+        show_lost_cursor(&event->xmotion);
+    }
     return found;
 }
