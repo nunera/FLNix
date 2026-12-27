@@ -145,9 +145,15 @@ need_stopped() { ! session_pid >/dev/null || die "FL is running. Close it first.
 
 # Newest installed FL, as a Unix path.
 fl_dir() {
-  local d newest=
+  local d v best=0 newest=
   for d in "$drive/Program Files/Image-Line/FL Studio "*/; do
-    [[ -f "${d}FL64.exe" ]] && newest="${d%/}"
+    [[ -f "${d}FL64.exe" ]] || continue
+    v="${d%/}"
+    v="${v##* }"
+    [[ "$v" =~ ^[0-9]+$ ]] || continue
+    # Version numbers went from 21 to 2024.
+    ((v = 10#$v, v < 100)) && ((v += 2000))
+    ((v > best)) && best=$v newest="${d%/}"
   done
   [[ -n "$newest" ]] && printf '%s\n' "$newest"
 }
