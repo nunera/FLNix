@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <time.h>
 
 /* Wine turns the fully transparent pixels of a layered window into an X
  * bounding shape. XWayland cannot pass that shape to the compositor and draws
@@ -95,11 +96,12 @@ Cursor XcursorImageLoadCursor(Display *display, const XcursorImage *image)
 
 /* FL hides the pointer while a slider or knob is dragged and jumps it to the
  * other side at the edge of the screen. When the button is released right
- * after such a jump, FL never shows it again. A hidden pointer that moves with
- * no button held gets a plain arrow; Wine replaces it once FL sets a pointer.
+ * after such a jump, FL never shows it again. A pointer that stays hidden and
+ * moves with no button held gets a plain arrow; Wine replaces it once FL sets a
+ * pointer. FL 2026 also hides and shows it on every move, which must not count.
  */
 #define BUTTONS (Button1Mask | Button2Mask | Button3Mask)
-#define SHOW_DELAY_MS 100 /* FL normally shows the pointer right after release */
+#define SHOW_DELAY_MS 100 /* since the release and since it was hidden */
 
 typedef Cursor (*pixmap_cursor_fn)(Display *, Pixmap, Pixmap, XColor *, XColor *,
                                    unsigned int, unsigned int);
@@ -110,7 +112,15 @@ typedef Bool (*check_event_fn)(Display *, XEvent *, Bool (*)(Display *, XEvent *
 static _Atomic(Cursor) empty_cursor;
 static _Atomic(Display *) hidden_display; /* Wine's shared, locked connection */
 static _Atomic(Window) hidden_window;     /* None while the pointer shows */
+static _Atomic(uint32_t) hidden_at;
 static _Atomic(Time) released_at;
+
+static uint32_t now_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec * 1000u + now.tv_nsec / 1000000;
+}
 
 Cursor XCreatePixmapCursor(Display *display, Pixmap source, Pixmap mask, XColor *fg,
                            XColor *bg, unsigned int x, unsigned int y)
@@ -134,8 +144,11 @@ static int define_cursor(Display *display, Window window, Cursor cursor)
 
 int XDefineCursor(Display *display, Window window, Cursor cursor)
 {
+    Bool hide = cursor != None && cursor == empty_cursor;
+
+    if (hide && hidden_window == None) hidden_at = now_ms();
     hidden_display = display;
-    hidden_window = cursor != None && cursor == empty_cursor ? window : None;
+    hidden_window = hide ? window : None;
     return define_cursor(display, window, cursor);
 }
 
@@ -147,6 +160,7 @@ static void show_lost_cursor(const XMotionEvent *motion)
 
     if (window == None || (motion->state & BUTTONS)) return;
     if ((uint32_t)(motion->time - released_at) < SHOW_DELAY_MS) return;
+    if (now_ms() - hidden_at < SHOW_DELAY_MS) return;
     if (arrow == None) arrow = XCreateFontCursor(display, XC_left_ptr);
     define_cursor(display, window, arrow);
     XFlush(display);
