@@ -1,9 +1,10 @@
-/* LD_PRELOAD shim for wine-fl: two X11 details that go wrong under
- * xwayland-satellite.
+/* LD_PRELOAD shim for wine-fl: X11 details that go wrong under
+ * xwayland-satellite, and a pointer that FL forgets to show again.
  */
 #define _GNU_SOURCE
 #include <X11/Xcursor/Xcursor.h>
 #include <X11/Xlib.h>
+#include <X11/cursorfont.h>
 #include <X11/extensions/shape.h>
 #include <dlfcn.h>
 #include <stdint.h>
@@ -89,4 +90,77 @@ Cursor XcursorImageLoadCursor(Display *display, const XcursorImage *image)
     cursor = next(display, &small);
     free(small.pixels);
     return cursor;
+}
+
+/* FL hides the pointer while a slider or knob is dragged and jumps it to the
+ * other side at the edge of the screen. When the button is released right
+ * after such a jump, FL never shows it again. A hidden pointer that moves with
+ * no button held gets a plain arrow; Wine replaces it once FL sets a pointer.
+ */
+#define BUTTONS (Button1Mask | Button2Mask | Button3Mask)
+#define SHOW_DELAY_MS 100 /* FL normally shows the pointer right after release */
+
+typedef Cursor (*pixmap_cursor_fn)(Display *, Pixmap, Pixmap, XColor *, XColor *,
+                                   unsigned int, unsigned int);
+typedef int (*define_cursor_fn)(Display *, Window, Cursor);
+typedef Bool (*check_event_fn)(Display *, XEvent *, Bool (*)(Display *, XEvent *, XPointer),
+                               XPointer);
+
+static _Atomic(Cursor) empty_cursor;
+static _Atomic(Display *) hidden_display; /* Wine's shared, locked connection */
+static _Atomic(Window) hidden_window;     /* None while the pointer shows */
+static _Atomic(Time) released_at;
+
+Cursor XCreatePixmapCursor(Display *display, Pixmap source, Pixmap mask, XColor *fg,
+                           XColor *bg, unsigned int x, unsigned int y)
+{
+    static pixmap_cursor_fn next;
+    Cursor cursor;
+
+    if (!next) next = (pixmap_cursor_fn)dlsym(RTLD_NEXT, "XCreatePixmapCursor");
+    cursor = next(display, source, mask, fg, bg, x, y);
+    /* Only Wine's invisible pointer uses one bitmap for both. */
+    if (source == mask) empty_cursor = cursor;
+    return cursor;
+}
+
+static int define_cursor(Display *display, Window window, Cursor cursor)
+{
+    static define_cursor_fn next;
+    if (!next) next = (define_cursor_fn)dlsym(RTLD_NEXT, "XDefineCursor");
+    return next(display, window, cursor);
+}
+
+int XDefineCursor(Display *display, Window window, Cursor cursor)
+{
+    hidden_display = display;
+    hidden_window = cursor != None && cursor == empty_cursor ? window : None;
+    return define_cursor(display, window, cursor);
+}
+
+static void show_lost_cursor(const XMotionEvent *motion)
+{
+    static _Atomic(Cursor) arrow;
+    Display *display = hidden_display;
+    Window window = hidden_window;
+
+    if (window == None || (motion->state & BUTTONS)) return;
+    if ((uint32_t)(motion->time - released_at) < SHOW_DELAY_MS) return;
+    if (arrow == None) arrow = XCreateFontCursor(display, XC_left_ptr);
+    define_cursor(display, window, arrow);
+    XFlush(display);
+    hidden_window = None;
+}
+
+Bool XCheckIfEvent(Display *display, XEvent *event,
+                   Bool (*predicate)(Display *, XEvent *, XPointer), XPointer arg)
+{
+    static check_event_fn next;
+    Bool found;
+
+    if (!next) next = (check_event_fn)dlsym(RTLD_NEXT, "XCheckIfEvent");
+    found = next(display, event, predicate, arg);
+    if (found && event->type == ButtonRelease) released_at = event->xbutton.time;
+    if (found && event->type == MotionNotify) show_lost_cursor(&event->xmotion);
+    return found;
 }

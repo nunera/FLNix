@@ -7,6 +7,7 @@
   fetchurl,
   autoPatchelfHook,
   pipeasio,
+  python3Minimal,
   alsa-lib,
   cups,
   dbus,
@@ -88,7 +89,10 @@ stdenv.mkDerivation (finalAttrs: {
     hash = "sha256-c9E9CAWHb+5a6Wb/OmUfc3QnYl95JV2N+aik9S0sKuw=";
   };
 
-  nativeBuildInputs = [ autoPatchelfHook ];
+  nativeBuildInputs = [
+    autoPatchelfHook
+    python3Minimal
+  ];
   buildInputs = libs;
 
   # Wine opens most of these with dlopen from its own modules, where only the
@@ -109,6 +113,8 @@ stdenv.mkDerivation (finalAttrs: {
     for half in x86_64-unix/pipeasio64.so x86_64-windows/pipeasio64.dll; do
       install -m644 "${pipeasio}/lib/wine/$half" "$out/lib/wine/$half"
     done
+    # Sideways scrolling reaches whatever lies at the wrong spot without this.
+    python3 ${./patch-hwheel.py} "$out/lib/wine/x86_64-unix/win32u.so"
     # wineboot installs it into prefixes; .NET plugin installers need it.
     install -Dm644 ${mono} "$out/share/wine/mono/${mono.name}"
     runHook postInstall

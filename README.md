@@ -134,6 +134,14 @@ Both come from running through XWayland, and [`pkgs/xfixups.c`](pkgs/xfixups.c) 
 
 ![FL's splash with a transparent background](docs/img/splash.png)
 
+### Sideways scrolling moves the wrong panel
+
+Swipe sideways over the playlist and FL may switch patterns, scroll the browser, or do nothing. For vertical scrolling Wine passes on where the pointer is on the screen. For sideways scrolling it passes the position inside the window, so FL looks for the panel in the wrong place. [`pkgs/patch-hwheel.py`](pkgs/patch-hwheel.py) corrects that check in the prebuilt Wine.
+
+### The pointer disappears after dragging a slider
+
+FL hides the pointer during a drag and moves it to the opposite edge when it reaches the end of the screen. If you let go right after that jump on an audio clip's volume slider, FL doesn't show the pointer again. The same shim brings it back when you move the mouse with no button held.
+
 ## Sandbox limits
 
 FL sees its prefix, `~/Music/FL Studio`, and your display, GPU, sound and MIDI devices. X11 programs can still watch other X11 windows, and access to PipeWire includes the microphone.

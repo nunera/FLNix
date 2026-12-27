@@ -148,6 +148,8 @@ For more detail, start FL with `WINEDEBUG='fixme-all,+loaddll' fl`.
 |---|---|---|
 | Wrong menu item reacts, or part of a menu ignores the mouse | FL's main window is tiled | Check that the niri fullscreen rule is loaded and matches the window title (`niri msg windows`) |
 | Pink, blue or black box around FL's splash | Missing splash rule, or it comes before a general rule | Move it after the general rules |
+| Sideways scrolling moves the wrong panel | Wine without the `patch-hwheel.py` fix | Check that `.fl-wine` in the prefix names the current wine-fl, then restart FL |
+| Pointer is gone after a drag | FL hid it and didn't show it again; the shim should bring it back on the next move | Drag the same slider again. To see the hide and show calls, start FL with `WINEDEBUG=fixme-all,+cursor` and look for `NtUserShowCursor` |
 | No sound, or FL lists no PipeASIO | Driver not selected | FL: Options > Audio settings > Device: PipeASIO, 48000 Hz |
 | Crackling | Buffer too small, or "Mix in buffer switch" is on | Turn that off, then raise `buffer_size` to 1024 in `~/.local/share/fl-studio/config/pipeasio/config.ini` |
 | Too much delay | Buffer too large | Try 256. Watch the ERR column for FL64 in `pw-top` while a real project plays |
@@ -173,7 +175,8 @@ Snapshots are in `~/.local/share/fl-studio/snapshots`. The newest five are kept.
 | `pkgs/launcher.nix` | Packages `fl.sh`, the menu entry, the `.flp` file type and the shim |
 | `pkgs/wine-fl.nix` | Prebuilt wine-fl, pinned by hash, pointed at Nix libraries |
 | `pkgs/pipeasio.nix` | PipeASIO, built against nixpkgs' Wine, then copied into wine-fl |
-| `pkgs/xfixups.c` | `LD_PRELOAD` shim for transparency and pointer size |
+| `pkgs/patch-hwheel.py` | Corrects the pointer position for sideways scrolling in Wine's `win32u.so` |
+| `pkgs/xfixups.c` | `LD_PRELOAD` shim for transparency, pointer size and a pointer FL forgot to show |
 | `niri/fl-studio.kdl` | Window rules |
 
 Keep these true:
@@ -186,7 +189,7 @@ Keep these true:
 - Leave PipeASIO's `realtime` option off. Its author measured far more dropouts with FL when it was on.
 - `fl.sh` runs under Nix's minimal bash, which has no `compgen`.
 
-To update wine-fl, change `version` and `hash` in `pkgs/wine-fl.nix`, the version string in its install check, and the Wine Mono version if the new Wine asks for another one (`dlls/appwiz.cpl/addons.c` in the Wine source).
+To update wine-fl, change `version` and `hash` in `pkgs/wine-fl.nix`, the version string in its install check, and the Wine Mono version if the new Wine asks for another one (`dlls/appwiz.cpl/addons.c` in the Wine source). `patch-hwheel.py` stops the build if it doesn't recognize the new `win32u.so`. Check `process_mouse_message` in `dlls/win32u/message.c`: if it now treats `WM_MOUSEHWHEEL` like `WM_MOUSEWHEEL`, delete the patch. Otherwise update the byte patterns.
 
 Before you commit:
 
