@@ -13,10 +13,9 @@ FLNix provides one command, `fl`, which runs FL Studio and Windows plugins in a 
 2. `fl kill` closes FL without saving. `fl restore` replaces the whole prefix, including plugins and settings added since that snapshot. Say so when you ask.
 3. Never delete or modify the user's original prefix or bottle. `fl adopt` only reads it. Leave it as their backup until they tell you otherwise.
 4. Never delete anything under `~/Music/FL Studio`. Those are the user's projects and samples.
-5. Don't bypass licence, serial or signature checks, and don't help find cracks or keygens. The user enters their own serials and account details.
-6. Don't run plain `wine` against the prefix. Use `fl wine ARGS`, so it runs in the right sandbox with the right Wine version.
-7. Don't run Wine as root or with `sudo`.
-8. Report what you saw. "The command exited 0" is not "the plugin works". If you couldn't check something, say that.
+5. Don't run plain `wine` against the prefix. Use `fl wine ARGS`, so it runs in the right sandbox with the right Wine version.
+6. Don't run Wine as root or with `sudo`.
+7. Report what you saw. "The command exited 0" is not "the plugin works". If you couldn't check something, say that.
 
 ## 2. Check the machine first
 
